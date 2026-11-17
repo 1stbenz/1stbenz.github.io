@@ -1,0 +1,964 @@
+---
+layout: post
+title: "Werkzeug zur Echtzeit-Datenanalyse pro Sekunde für BM6/BM200"
+lang: de
+date: 2026-04-12 10:00:00
+categories: Auto
+tags: [Autobatterie, Batterieüberwachung, DIY Werkzeuge]
+description: "Konvertieren Sie Hex-Pakete aus BM6-Logs in lesbare 1-Hz-Spannungs- und Temperaturdaten – mit automatischer Segmentierung in Einzeldiagramme, dezenter Temperaturüberlagerung, Glättung, Vollbildmodus, Fahrtzeit-Kennzahlen und CSV-Export."
+keywords: "BM6, Batterieüberwachung, Echtzeitdaten, Spannungserfassung, Temperaturerfassung, Protokollierungsparsing, Hexadezimaldecodierung, CSV-Export, Lithium-Eisenphosphat-Batterie"
+image: /images/bm6-cranking-preview.webp
+faq:
+  - question: "Wie unterscheidet sich dieses Werkzeug vom Startwellen-Analyse-Tool?"
+    answer: "Das Startwellen-Tool verarbeitet hochauflösende 100-Hz-Daten während des Motorstarts (cranking.add). Dieses Tool analysiert die regulären 1-Hz-Echtzeitdaten (d15507-Pakete) und eignet sich ideal zur Beobachtung von Lichtmaschinen-Ladespannung und Temperaturverlauf auf längeren Fahrten."
+  - question: "Wie finde ich die entsprechenden Daten in der Log-Datei?"
+    answer: "Das Tool sucht automatisch nach Paketen, die mit `d15507` beginnen. Solange Ihre Log-Datei aufgezeichnete Bluetooth-receive-Einträge enthält, kann sie analysiert werden."
+  - question: "Unterstützt das Tool den Export der verarbeiteten Daten?"
+    answer: "Ja. Nach der Analyse können Sie entweder alle Daten gesamt oder jeden einzelnen Abschnitt separat als CSV-Datei für Excel oder andere Analyseprogramme herunterladen."
+  - question: "Warum werden die Daten automatisch in mehrere Diagramme aufgeteilt?"
+    answer: "Bei Pausen oder Bluetooth-Unterbrechungen von mehr als 60 Sekunden würden in einem einzigen Diagramm große leere Lücken entstehen. Daher teilt das Tool jede Fahrt in ein eigenes Dual-Achsen-Diagramm mit dezenter Temperaturüberlagerung, Glättung, Vollbildansicht und Kennzahlen auf."
+  - question: "Gibt es Datenschutzbedenken beim Hochladen von Logdateien?"
+    answer: "Absolut nicht. Dieses Tool läuft rein lokal im Browser (JavaScript) – alle Berechnungen erfolgen auf Ihrem Gerät, ohne Daten an einen Server zu senden."
+---
+
+<div id="bm6-realtime-container" style="max-width: 950px; margin: 20px auto; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #ffffff; color: #333333; padding: 25px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.06); border: 1px solid #e5e7eb; position: relative;">
+
+    <style>
+        #bm6-realtime-container .action-row {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 10px;
+        }
+        #bm6-realtime-container .btn-primary {
+            background: #04384c;
+            color: #ffffff;
+            border: none;
+            padding: 11px 22px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 14.5px;
+            transition: opacity 0.2s ease;
+        }
+        #bm6-realtime-container .btn-primary:hover {
+            opacity: 0.92;
+        }
+        #bm6-realtime-container .btn-success {
+            background: #16a34a;
+            color: #ffffff;
+            border: none;
+            padding: 11px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 14.5px;
+            transition: opacity 0.2s ease;
+            display: none;
+        }
+        #bm6-realtime-container .btn-success:hover {
+            opacity: 0.92;
+        }
+        #bm6-realtime-container .charts-wrapper {
+            display: flex;
+            flex-direction: column;
+            gap: 22px;
+        }
+        #bm6-realtime-container .segment-card {
+            background: #ffffff;
+            padding: 18px;
+            border-radius: 12px;
+            border: 1px solid #e2e8f0;
+            box-sizing: border-box;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+        }
+        #bm6-realtime-container .segment-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 14px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #f1f5f9;
+        }
+        #bm6-realtime-container .segment-title {
+            color: #04384c;
+            font-size: 16px;
+            font-weight: 800;
+        }
+        #bm6-realtime-container .segment-subtitle {
+            color: #64748b;
+            font-size: 13px;
+            font-weight: 500;
+            margin-left: 8px;
+        }
+        #bm6-realtime-container .segment-actions {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        #bm6-realtime-container .btn-mini {
+            background: #f8fafc;
+            color: #04384c;
+            border: 1px solid #cbd5e1;
+            padding: 5px 11px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12.5px;
+            font-weight: 600;
+            transition: background 0.15s ease;
+        }
+        #bm6-realtime-container .btn-mini:hover {
+            background: #e2e8f0;
+        }
+        #bm6-realtime-container .select-mini {
+            background: #f8fafc;
+            color: #04384c;
+            border: 1px solid #cbd5e1;
+            padding: 4px 8px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 12.5px;
+            font-weight: 600;
+        }
+        #bm6-realtime-container .select-mini:hover {
+            border-color: #94a3b8;
+        }
+        #bm6-realtime-container .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(6, 1fr);
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+        #bm6-realtime-container .stat-card {
+            padding: 10px 8px;
+            border-radius: 9px;
+            text-align: center;
+        }
+        #bm6-realtime-container .stat-label {
+            font-size: 11.5px;
+            font-weight: 600;
+            margin-bottom: 3px;
+        }
+        #bm6-realtime-container .stat-value {
+            font-size: 16.5px;
+            font-weight: 800;
+            line-height: 1.25;
+            white-space: nowrap;
+        }
+        #bm6-realtime-container .stat-unit {
+            font-size: 11px;
+            font-weight: 600;
+        }
+        #bm6-realtime-container .stat-sub {
+            font-size: 10.5px;
+            color: #64748b;
+            margin-top: 3px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        #bm6-realtime-container .chart-box {
+            height: 330px;
+            width: 100%;
+            position: relative;
+        }
+        #bm6-realtime-container .chart-hint {
+            margin-top: 8px;
+            font-size: 11.5px;
+            color: #94a3b8;
+            text-align: right;
+        }
+        #bm6-realtime-container .segment-card.is-fullscreen {
+            position: fixed;
+            inset: 0;
+            z-index: 99999;
+            width: 100vw;
+            height: 100vh;
+            margin: 0;
+            border-radius: 0;
+            border: none;
+            padding: 18px 24px;
+            background: #ffffff;
+            display: flex;
+            flex-direction: column;
+            overflow: auto;
+            box-sizing: border-box;
+        }
+        #bm6-realtime-container .segment-card.is-fullscreen .chart-box {
+            flex: 1 1 auto;
+            height: auto;
+            min-height: 420px;
+        }
+        @media (max-width: 820px) {
+            #bm6-realtime-container .stats-grid {
+                grid-template-columns: repeat(3, 1fr);
+            }
+        }
+        @media (max-width: 480px) {
+            #bm6-realtime-container .stats-grid {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+    </style>
+
+    <h2 id="ui-title" style="text-align: center; color: #04384c !important; margin-bottom: 22px; margin-top: 5px; font-weight: 800; font-size: 22px; background: none; border: none;">BM6 Echtzeit-Datenanalyse (1 Hz)</h2>
+
+    <div
+        style="background: rgba(4, 56, 76, 0.05); padding: 15px 20px; border-radius: 10px; margin-bottom: 20px; border-left: 5px solid #04384c; font-size: 14.5px; line-height: 1.6; color: #475569;">
+        <strong id="ui-desc-title" style="color: #04384c;">Automatische Segmentierung, Dual-Achsen-Diagramme & CSV-Export</strong><br>
+        <span id="ui-desc-body">Dieses Tool sucht automatisch nach <b style="color:#04384c;">d15507-Paketen</b>, teilt Lücken über 60 Sekunden in separate Diagramme auf, legt die Temperatur dezent hinter die Spannungskurve und berechnet Fahrtzeit sowie Extremwerte.</span>
+    </div>
+
+    <div
+        style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 18px 20px; border-radius: 10px; margin-bottom: 22px; display: flex; flex-direction: column; align-items: center; gap: 12px;">
+        <div class="action-row">
+            <button id="uploadTrigger" class="btn-primary">📁 Log-Datei (.txt / .log) hochladen</button>
+            <button id="downloadAllBtn" class="btn-success">📥 Alle als CSV</button>
+        </div>
+        <input type="file" id="logFileInput" accept=".txt,.log" style="display:none">
+        <div id="status-text" style="color: #64748b; font-size: 14px; font-weight: bold; text-align: center;">Bitte wählen Sie eine Datei mit Echtzeit-Broadcast-Daten aus</div>
+    </div>
+
+    <div id="chartsWrapper" class="charts-wrapper"></div>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns"></script>
+<script src="https://cdn.jsdelivr.net/npm/hammerjs"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom"></script>
+<script src="/js/bm6-chart-utils.js"></script>
+
+<script>
+(function() {
+    const GAP_THRESHOLD_SEC = 60;
+    const I18N = {"downloadAll":"📥 Alle als CSV","downloadSingle":"📥 CSV-Datei herunterladen","parsing":"Analysiere","parseFail":"❌ Keine gültigen Daten gefunden. Bitte prüfen Sie, ob das Log d15507-Pakete enthält.","segLabel":"Abschnitt","smoothTitle":"Zentrierter gleitender Durchschnitt (beeinflusst Kennzahlen & CSV nicht)","smoothOpts":["Rohdaten","Leicht glätten (5s)","Mittel glätten (15s)","Stark glätten (30s)","Trend (60s)"],"fsOpen":"⛶ Vollbild","fsClose":"✕ Vollbild schließen","resetZoom":"🔄 Zoom zurücksetzen","downloadSeg":"📥 Abschnitt CSV","statDuration":"Fahrtdauer","statMaxV":"Max. Spannung","statMinV":"Min. Spannung","statAvgV":"Ø Spannung","statTempRange":"Temperatur","statCount":"Datenpunkte","statCountUnit":"Pkt.","statSampleSub":"1-Hz-Abtastung","chartHint":"💡 Scrollen zum Zoomen, Ziehen zum Verschieben; Legende anklicken zum Ein-/Ausblenden","vLabel":"Spannung (V)","tLabel":"Temperatur (°C)","tipV":"Spannung","tipT":"Temp.","durFmt":{"h":"Std. ","m":"Min. ","s":"Sek."},"saveChart":"📷 Screenshot speichern","chartTitlePrefix":"BM6 Echtzeit-Protokoll","chartNotFound":"Diagramm zum Speichern nicht gefunden.","saveFailed":"Screenshot-Speicherung fehlgeschlagen: "};
+    const fmtParseSuccess = (total, segs, dur) => `✅ <b style="color:#16a34a;">${total}</b> Datensätze erkannt, aufgeteilt in <b style="color:#04384c;">${segs}</b> Diagramm(e) (Gesamtdauer: ${dur}).`;
+    const fmtStartSub = (t) => `Ab ${t}`;
+    const fmtDelta = (d) => `Spanne Δ ${d} V`;
+    const fmtAvgTemp = (t) => `Ø ${t} °C`;
+
+    const fileInput = document.getElementById('logFileInput');
+    const uploadTrigger = document.getElementById('uploadTrigger');
+    const downloadAllBtn = document.getElementById('downloadAllBtn');
+    const statusText = document.getElementById('status-text');
+    const chartsWrapper = document.getElementById('chartsWrapper');
+
+    let segments = [];
+    let chartInstances = [];
+    let currentFileBaseName = 'bm6_per_second_data';
+
+    Chart.defaults.color = '#64748b';
+    Chart.defaults.borderColor = '#e2e8f0';
+
+    const crosshairPlugin = {
+        id: 'crosshair',
+        beforeDraw: chart => {
+            if (chart.tooltip._active && chart.tooltip._active.length) {
+                const ctx = chart.ctx;
+                const activePoint = chart.tooltip._active[0];
+                const x = activePoint.element.x;
+                const topY = chart.scales.y.top;
+                const bottomY = chart.scales.y.bottom;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(x, topY);
+                ctx.lineTo(x, bottomY);
+                ctx.lineWidth = 1;
+                ctx.strokeStyle = 'rgba(4, 56, 76, 0.35)';
+                ctx.setLineDash([4, 4]);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
+    };
+
+    function formatDuration(totalSec) {
+        const sec = Math.max(0, Math.round(totalSec));
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        const s = sec % 60;
+        if (h > 0) return `${h}${I18N.durFmt.h}${m}${I18N.durFmt.m}${s}${I18N.durFmt.s}`;
+        if (m > 0) return `${m}${I18N.durFmt.m}${s}${I18N.durFmt.s}`;
+        return `${s}${I18N.durFmt.s}`;
+    }
+
+    function smoothSeries(data, windowSize) {
+        return window.BM6ChartUtils.smoothCentered(data, windowSize, { field: 'y', decimals: 3 });
+    }
+
+    function autoScaleDualY(chart) {
+        const xScale = chart.scales.x;
+        const vDataset = chart.data.datasets[0].data;
+        const tDataset = chart.data.datasets[1].data;
+
+        let minV = Infinity, maxV = -Infinity, foundV = false;
+        for (let i = 0; i < vDataset.length; i++) {
+            const xVal = vDataset[i].x;
+            if (xVal >= xScale.min && xVal <= xScale.max) {
+                if (vDataset[i].y < minV) minV = vDataset[i].y;
+                if (vDataset[i].y > maxV) maxV = vDataset[i].y;
+                foundV = true;
+            }
+        }
+        if (foundV) {
+            const vPad = (maxV - minV) * 0.15 || 0.15;
+            chart.options.scales.y.min = minV - vPad;
+            chart.options.scales.y.max = maxV + vPad;
+        }
+
+        let minT = Infinity, maxT = -Infinity, foundT = false;
+        for (let i = 0; i < tDataset.length; i++) {
+            const xVal = tDataset[i].x;
+            if (xVal >= xScale.min && xVal <= xScale.max) {
+                if (tDataset[i].y < minT) minT = tDataset[i].y;
+                if (tDataset[i].y > maxT) maxT = tDataset[i].y;
+                foundT = true;
+            }
+        }
+        if (foundT) {
+            const tPad = (maxT - minT) * 0.25 || 2;
+            chart.options.scales.y1.min = minT - tPad;
+            chart.options.scales.y1.max = maxT + tPad;
+        }
+
+        chart.update('none');
+    }
+
+    function computeSegmentStats(seg) {
+        let minV = Infinity, maxV = -Infinity, sumV = 0;
+        let minVTime = '', maxVTime = '';
+        let minT = Infinity, maxT = -Infinity, sumT = 0;
+
+        for (let i = 0; i < seg.rawRows.length; i++) {
+            const [timeStr, v, t] = seg.rawRows[i];
+            sumV += v;
+            sumT += t;
+            if (v > maxV) { maxV = v; maxVTime = timeStr; }
+            if (v < minV) { minV = v; minVTime = timeStr; }
+            if (t > maxT) maxT = t;
+            if (t < minT) minT = t;
+        }
+
+        const n = seg.rawRows.length;
+        const firstTs = seg.vData[0].x;
+        const lastTs = seg.vData[n - 1].x;
+
+        seg.startTimeStr = seg.rawRows[0][0];
+        seg.endTimeStr = seg.rawRows[n - 1][0];
+        seg.durationSec = Math.max(0, Math.round((lastTs - firstTs) / 1000));
+        seg.count = n;
+        seg.minV = minV;
+        seg.maxV = maxV;
+        seg.avgV = sumV / n;
+        seg.deltaV = maxV - minV;
+        seg.minVTime = minVTime;
+        seg.maxVTime = maxVTime;
+        seg.minT = minT;
+        seg.maxT = maxT;
+        seg.avgT = sumT / n;
+        return seg;
+    }
+
+    function clearCharts() {
+        document.body.style.overflow = '';
+        chartInstances.forEach(c => c.destroy());
+        chartInstances = [];
+        chartsWrapper.innerHTML = '';
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            const fsCard = chartsWrapper.querySelector('.segment-card.is-fullscreen');
+            if (fsCard && fsCard._exitFullscreen) {
+                fsCard._exitFullscreen();
+            }
+        }
+    });
+
+    function triggerCsvDownload(csvContent, filename) {
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.setAttribute('href', url);
+        link.setAttribute('download', filename);
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function renderSegmentCard(seg, idx) {
+        const segNum = idx + 1;
+        const card = document.createElement('div');
+        card.className = 'segment-card';
+
+        const tempRangeText = (seg.minT === seg.maxT) ? `${seg.minT}` : `${seg.minT}~${seg.maxT}`;
+        const statCards = [
+            {
+                label: I18N.statDuration,
+                value: formatDuration(seg.durationSec),
+                sub: fmtStartSub(seg.startTimeStr),
+                color: '#3d5260',
+                bg: 'rgba(61, 82, 96, 0.05)',
+                border: 'rgba(61, 82, 96, 0.16)'
+            },
+            {
+                label: I18N.statMaxV,
+                value: seg.maxV.toFixed(2),
+                unit: 'V',
+                sub: `@ ${seg.maxVTime}`,
+                color: '#3a6b8c',
+                bg: 'rgba(58, 107, 140, 0.06)',
+                border: 'rgba(58, 107, 140, 0.18)'
+            },
+            {
+                label: I18N.statMinV,
+                value: seg.minV.toFixed(2),
+                unit: 'V',
+                sub: `@ ${seg.minVTime}`,
+                color: '#a45d3b',
+                bg: 'rgba(164, 93, 59, 0.06)',
+                border: 'rgba(164, 93, 59, 0.18)'
+            },
+            {
+                label: I18N.statAvgV,
+                value: seg.avgV.toFixed(2),
+                unit: 'V',
+                sub: fmtDelta(seg.deltaV.toFixed(2)),
+                color: '#6b5b84',
+                bg: 'rgba(107, 91, 132, 0.06)',
+                border: 'rgba(107, 91, 132, 0.18)'
+            },
+            {
+                label: I18N.statTempRange,
+                value: tempRangeText,
+                unit: '°C',
+                sub: fmtAvgTemp(seg.avgT.toFixed(1)),
+                color: '#a84c50',
+                bg: 'rgba(168, 76, 80, 0.055)',
+                border: 'rgba(168, 76, 80, 0.18)'
+            },
+            {
+                label: I18N.statCount,
+                value: String(seg.count),
+                unit: I18N.statCountUnit,
+                sub: I18N.statSampleSub,
+                color: '#477562',
+                bg: 'rgba(71, 117, 98, 0.06)',
+                border: 'rgba(71, 117, 98, 0.18)'
+            }
+        ];
+
+        const statsGridHtml = statCards.map(c => `
+                <div class="stat-card" style="background: ${c.bg}; border: 1px solid ${c.border};">
+                    <div class="stat-label" style="color: ${c.color};">${c.label}</div>
+                    <div class="stat-value" style="color: ${c.color};">${c.value}${c.unit ? ` <span class="stat-unit">${c.unit}</span>` : ''}</div>
+                    <div class="stat-sub">${c.sub}</div>
+                </div>`).join('');
+
+        card.innerHTML = `
+            <div class="segment-header">
+                <div>
+                    <span class="segment-title">${I18N.segLabel} #${segNum}</span>
+                    <span class="segment-subtitle">${seg.startTimeStr} ~ ${seg.endTimeStr}</span>
+                </div>
+                <div class="segment-actions">
+                    <select class="select-mini select-smooth" title="${I18N.smoothTitle}">
+                        <option value="0">${I18N.smoothOpts[0]}</option>
+                        <option value="5">${I18N.smoothOpts[1]}</option>
+                        <option value="15" selected>${I18N.smoothOpts[2]}</option>
+                        <option value="30">${I18N.smoothOpts[3]}</option>
+                        <option value="60">${I18N.smoothOpts[4]}</option>
+                    </select>
+                    <button type="button" class="btn-mini btn-fullscreen">${I18N.fsOpen}</button>
+                    <button type="button" class="btn-mini btn-save">${I18N.saveChart}</button>
+                    <button type="button" class="btn-mini btn-reset">${I18N.resetZoom}</button>
+                    <button type="button" class="btn-mini btn-csv">${I18N.downloadSeg}</button>
+                </div>
+            </div>
+            <div class="stats-grid">${statsGridHtml}
+            </div>
+            <div class="chart-box">
+                <canvas></canvas>
+            </div>
+            <div class="chart-hint">${I18N.chartHint}</div>
+        `;
+
+        chartsWrapper.appendChild(card);
+
+        const canvas = card.querySelector('canvas');
+        const smoothSelect = card.querySelector('.select-smooth');
+        const fullscreenBtn = card.querySelector('.btn-fullscreen');
+        const saveBtn = card.querySelector('.btn-save');
+        const resetBtn = card.querySelector('.btn-reset');
+        const csvBtn = card.querySelector('.btn-csv');
+
+        const defaultWindow = parseInt(smoothSelect.value, 10) || 0;
+        const initVData = smoothSeries(seg.vData, defaultWindow);
+        const initTData = smoothSeries(seg.tData, defaultWindow > 0 ? Math.max(defaultWindow * 3, 30) : 0);
+
+        const vPad = (seg.maxV - seg.minV) * 0.15 || 0.5;
+        const tPad = (seg.maxT - seg.minT) * 0.25 || 2;
+        const initVMin = seg.minV - vPad;
+        const initVMax = seg.maxV + vPad;
+        const initTMin = seg.minT - tPad;
+        const initTMax = seg.maxT + tPad;
+
+        const chart = new Chart(canvas, {
+            type: 'line',
+            data: {
+                datasets: [
+                    {
+                        label: I18N.vLabel,
+                        data: initVData,
+                        yAxisID: 'y',
+                        borderColor: '#1176d4',
+                        backgroundColor: 'rgba(17, 118, 212, 0.08)',
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        tension: 0.25,
+                        fill: true,
+                        order: 1
+                    },
+                    {
+                        label: I18N.tLabel,
+                        data: initTData,
+                        yAxisID: 'y1',
+                        borderColor: 'rgba(220, 38, 38, 0.22)',
+                        backgroundColor: 'rgba(220, 38, 38, 0.03)',
+                        borderWidth: 1.5,
+                        pointRadius: 0,
+                        tension: 0.3,
+                        fill: false,
+                        order: 2
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: {
+                    mode: 'index',
+                    intersect: false
+                },
+                scales: {
+                    x: {
+                        type: 'time',
+                        time: {
+                            displayFormats: {
+                                second: 'HH:mm:ss',
+                                minute: 'HH:mm:ss',
+                                hour: 'HH:mm:ss'
+                            },
+                            tooltipFormat: 'HH:mm:ss'
+                        }
+                    },
+                    y: {
+                        type: 'linear',
+                        position: 'left',
+                        min: initVMin,
+                        max: initVMax,
+                        title: {
+                            display: true,
+                            text: I18N.vLabel,
+                            color: '#1176d4',
+                            font: { weight: 'bold' }
+                        },
+                        ticks: { color: '#1176d4' }
+                    },
+                    y1: {
+                        type: 'linear',
+                        position: 'right',
+                        min: initTMin,
+                        max: initTMax,
+                        grid: {
+                            drawOnChartArea: false
+                        },
+                        title: {
+                            display: true,
+                            text: I18N.tLabel,
+                            color: 'rgba(220, 38, 38, 0.38)'
+                        },
+                        ticks: {
+                            color: 'rgba(220, 38, 38, 0.38)'
+                        }
+                    }
+                },
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'top',
+                        labels: {
+                            usePointStyle: true,
+                            boxWidth: 8
+                        }
+                    },
+                    tooltip: {
+                        enabled: true,
+                        backgroundColor: 'rgba(255, 255, 255, 0.96)',
+                        titleColor: '#0f172a',
+                        bodyColor: '#334155',
+                        borderColor: '#cbd5e1',
+                        borderWidth: 1,
+                        padding: 10,
+                        callbacks: {
+                            label: ctx => {
+                                const val = ctx.parsed.y;
+                                return ctx.datasetIndex === 0
+                                    ? ` ${I18N.tipV}: ${val.toFixed(2)} V`
+                                    : ` ${I18N.tipT}: ${val.toFixed(1)} °C`;
+                            }
+                        }
+                    },
+                    zoom: {
+                        pan: {
+                            enabled: true,
+                            mode: 'x',
+                            onPan: ({chart: c}) => autoScaleDualY(c)
+                        },
+                        zoom: {
+                            wheel: { enabled: true },
+                            mode: 'x',
+                            onZoom: ({chart: c}) => autoScaleDualY(c)
+                        }
+                    }
+                }
+            },
+            plugins: [crosshairPlugin]
+        });
+
+        chartInstances.push(chart);
+
+        smoothSelect.onchange = () => {
+            const win = parseInt(smoothSelect.value, 10) || 0;
+            chart.data.datasets[0].data = smoothSeries(seg.vData, win);
+            chart.data.datasets[1].data = smoothSeries(seg.tData, win > 0 ? Math.max(win * 3, 30) : 0);
+            autoScaleDualY(chart);
+        };
+
+        function setFullscreen(enabled) {
+            card.classList.toggle('is-fullscreen', enabled);
+            document.body.style.overflow = enabled ? 'hidden' : '';
+            fullscreenBtn.textContent = enabled ? I18N.fsClose : I18N.fsOpen;
+            setTimeout(() => chart.resize(), 50);
+        }
+
+        fullscreenBtn.onclick = () => {
+            setFullscreen(!card.classList.contains('is-fullscreen'));
+        };
+
+        card._exitFullscreen = () => {
+            if (card.classList.contains('is-fullscreen')) {
+                setFullscreen(false);
+            }
+        };
+
+        resetBtn.onclick = () => {
+            delete chart.options.scales.x.min;
+            delete chart.options.scales.x.max;
+            if (chart.resetZoom) chart.resetZoom('none');
+            chart.options.scales.y.min = initVMin;
+            chart.options.scales.y.max = initVMax;
+            chart.options.scales.y1.min = initTMin;
+            chart.options.scales.y1.max = initTMax;
+            chart.update('none');
+        };
+
+        saveBtn.onclick = () => {
+            const suffix = segments.length > 1 ? `_seg${segNum}` : '';
+            const fileName = `${currentFileBaseName}${suffix}.png`;
+            const titleText = `${I18N.chartTitlePrefix} ${I18N.segLabel} #${segNum} (${seg.startTimeStr} ~ ${seg.endTimeStr})`;
+            saveChartWithWatermark(canvas, fileName, titleText, statCards);
+        };
+
+        csvBtn.onclick = () => {
+            let csvContent = "Time,Voltage(V),Temperature(°C)\n";
+            seg.rawRows.forEach(row => { csvContent += row.join(",") + "\n"; });
+            const suffix = segments.length > 1 ? `_seg${segNum}` : '';
+            triggerCsvDownload(csvContent, `${currentFileBaseName}${suffix}.csv`);
+        };
+    }
+
+    uploadTrigger.onclick = () => fileInput.click();
+
+    fileInput.onchange = function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        currentFileBaseName = file.name.replace(/\.[^/.]+$/, '') || 'bm6_per_second_data';
+        statusText.innerHTML = `${I18N.parsing} <b style="color:#04384c;">${file.name}</b>...`;
+
+        const reader = new FileReader();
+        reader.onload = function(evt) {
+            processData(evt.target.result);
+        };
+        reader.readAsText(file);
+    };
+
+    function processData(text) {
+        clearCharts();
+
+        const lines = text.split('\n');
+        const pattern = /^(\d{2}:\d{2}:\d{2}):receive:d15507(00|01)([0-9a-fA-F]{2})[0-9a-fA-F]{2}([0-9a-fA-F]{2})([0-9a-fA-F]{4})/;
+
+        segments = [];
+        let curSeg = null;
+        let currentDay = 1;
+        let lastTimeObj = null;
+        let totalCount = 0;
+
+        lines.forEach(line => {
+            const match = line.trim().match(pattern);
+            if (match) {
+                const timeStr = match[1];
+                const tempSign = match[2];
+                const rawTemp = parseInt(match[3], 16);
+                const tempC = tempSign === '01' ? -rawTemp : rawTemp;
+                const voltage = parseInt(match[5], 16) / 100.0;
+
+                const [h, m, s] = timeStr.split(':').map(Number);
+                const currentTimeObj = new Date(2026, 0, currentDay, h, m, s);
+
+                if (lastTimeObj && currentTimeObj < lastTimeObj) {
+                    currentDay++;
+                    currentTimeObj.setDate(currentDay);
+                }
+
+                const timeVal = currentTimeObj.getTime();
+                const gapSec = lastTimeObj ? (timeVal - lastTimeObj.getTime()) / 1000 : 0;
+
+                if (!curSeg || gapSec > GAP_THRESHOLD_SEC) {
+                    curSeg = { vData: [], tData: [], rawRows: [] };
+                    segments.push(curSeg);
+                }
+
+                lastTimeObj = currentTimeObj;
+                totalCount++;
+
+                curSeg.vData.push({ x: timeVal, y: voltage });
+                curSeg.tData.push({ x: timeVal, y: tempC });
+                curSeg.rawRows.push([timeStr, voltage, tempC]);
+            }
+        });
+
+        if (totalCount > 0) {
+            segments.forEach(computeSegmentStats);
+
+            const totalDurationSec = segments.reduce((acc, s) => acc + s.durationSec, 0);
+            statusText.innerHTML = fmtParseSuccess(totalCount, segments.length, formatDuration(totalDurationSec));
+
+            downloadAllBtn.textContent = segments.length > 1 ? I18N.downloadAll : I18N.downloadSingle;
+            downloadAllBtn.style.display = 'inline-block';
+
+            segments.forEach((seg, idx) => renderSegmentCard(seg, idx));
+        } else {
+            statusText.innerHTML = `<span style="color:#dc2626;">${I18N.parseFail}</span>`;
+            downloadAllBtn.style.display = 'none';
+        }
+    }
+
+    downloadAllBtn.onclick = function() {
+        if (segments.length === 0) return;
+        let csvContent = segments.length > 1
+            ? "Segment,Time,Voltage(V),Temperature(°C)\n"
+            : "Time,Voltage(V),Temperature(°C)\n";
+        segments.forEach((seg, idx) => {
+            seg.rawRows.forEach(row => {
+                csvContent += segments.length > 1
+                    ? `${idx + 1},${row.join(",")}\n`
+                    : `${row.join(",")}\n`;
+            });
+        });
+        const suffix = segments.length > 1 ? '_all' : '';
+        triggerCsvDownload(csvContent, `${currentFileBaseName}${suffix}.csv`);
+    };
+
+    function drawRoundedRect(ctx, x, y, width, height, radius) {
+        ctx.beginPath();
+        if (ctx.roundRect) {
+            ctx.roundRect(x, y, width, height, radius);
+        } else {
+            const r = Math.min(radius, width / 2, height / 2);
+            ctx.moveTo(x + r, y);
+            ctx.lineTo(x + width - r, y);
+            ctx.arcTo(x + width, y, x + width, y + r, r);
+            ctx.lineTo(x + width, y + height - r);
+            ctx.arcTo(x + width, y + height, x + width - r, y + height, r);
+            ctx.lineTo(x + r, y + height);
+            ctx.arcTo(x, y + height, x, y + height - r, r);
+            ctx.lineTo(x, y + r);
+            ctx.arcTo(x, y, x + r, y, r);
+            ctx.closePath();
+        }
+    }
+
+    function drawStatCardsOnCanvas(ctx, statCards, startY, canvasWidth, ratio) {
+        if (!statCards || statCards.length === 0) return 0;
+
+        const padX = Math.round(14 * ratio);
+        const padY = Math.round(12 * ratio);
+        const gap = Math.round(10 * ratio);
+        const logicalWidth = canvasWidth / ratio;
+        const columns = logicalWidth >= 660 ? 6 : (logicalWidth >= 360 ? 3 : 2);
+        const rows = Math.ceil(statCards.length / columns);
+        const cardWidth = (canvasWidth - padX * 2 - (columns - 1) * gap) / columns;
+        const cardHeight = Math.round(68 * ratio);
+        const radius = Math.round(9 * ratio);
+        const fontFamily = '"Segoe UI", "Microsoft JhengHei", sans-serif';
+
+        if (ctx) {
+            for (let i = 0; i < statCards.length; i++) {
+                const card = statCards[i];
+                const row = Math.floor(i / columns);
+                const col = i % columns;
+                const x = padX + col * (cardWidth + gap);
+                const y = startY + padY + row * (cardHeight + gap);
+                const centerX = x + cardWidth / 2;
+
+                drawRoundedRect(ctx, x, y, cardWidth, cardHeight, radius);
+                ctx.fillStyle = card.bg;
+                ctx.fill();
+                ctx.strokeStyle = card.border;
+                ctx.lineWidth = Math.max(1, Math.round(1 * ratio));
+                ctx.stroke();
+
+                ctx.fillStyle = card.color;
+                ctx.font = `600 ${Math.round(11.5 * ratio)}px ${fontFamily}`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(card.label, centerX, y + Math.round(15 * ratio));
+
+                const valueFont = `800 ${Math.round(16 * ratio)}px ${fontFamily}`;
+                const unitFont = `600 ${Math.round(11 * ratio)}px ${fontFamily}`;
+                const valueY = y + Math.round(35 * ratio);
+
+                if (card.unit) {
+                    ctx.font = valueFont;
+                    const valW = ctx.measureText(card.value).width;
+                    ctx.font = unitFont;
+                    const spaceW = Math.round(3 * ratio);
+                    const unitW = ctx.measureText(card.unit).width;
+                    const startTextX = centerX - (valW + spaceW + unitW) / 2;
+
+                    ctx.textAlign = 'left';
+                    ctx.font = valueFont;
+                    ctx.fillText(card.value, startTextX, valueY);
+                    ctx.font = unitFont;
+                    ctx.fillText(card.unit, startTextX + valW + spaceW, valueY + Math.round(1.5 * ratio));
+                } else {
+                    ctx.textAlign = 'center';
+                    ctx.font = valueFont;
+                    ctx.fillText(card.value, centerX, valueY);
+                }
+
+                ctx.fillStyle = '#64748b';
+                ctx.font = `normal ${Math.round(10.5 * ratio)}px ${fontFamily}`;
+                ctx.textAlign = 'center';
+                ctx.fillText(card.sub, centerX, y + Math.round(54 * ratio));
+            }
+        }
+
+        return padY * 2 + rows * cardHeight + (rows - 1) * gap;
+    }
+
+    function saveChartWithWatermark(chartOrCanvas, defaultFileName, chartTitle, statCards) {
+        let canvas = (typeof chartOrCanvas === 'string') ? document.getElementById(chartOrCanvas) : chartOrCanvas;
+        if (canvas && canvas.canvas) canvas = canvas.canvas;
+        if (!canvas || !(canvas instanceof HTMLCanvasElement)) {
+            alert(I18N.chartNotFound);
+            return;
+        }
+
+        const ratio = canvas.width / (canvas.clientWidth || canvas.width) || (window.devicePixelRatio || 1);
+
+        const topPadding = chartTitle ? Math.round(42 * ratio) : 0;
+        const statsHeight = drawStatCardsOnCanvas(null, statCards, topPadding, canvas.width, ratio);
+        const watermarkHeight = Math.round(38 * ratio);
+
+        const exportCanvas = document.createElement('canvas');
+        exportCanvas.width = canvas.width;
+        exportCanvas.height = canvas.height + topPadding + statsHeight + watermarkHeight;
+
+        const ctx = exportCanvas.getContext('2d');
+        if (!ctx) return;
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+
+        if (chartTitle) {
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(0, 0, exportCanvas.width, topPadding);
+
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.lineWidth = Math.max(1, Math.round(1 * ratio));
+            ctx.beginPath();
+            ctx.moveTo(0, topPadding);
+            ctx.lineTo(exportCanvas.width, topPadding);
+            ctx.stroke();
+
+            ctx.fillStyle = '#04384c';
+            ctx.font = `bold ${Math.round(14 * ratio)}px "Segoe UI", "Microsoft JhengHei", sans-serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(chartTitle, exportCanvas.width / 2, topPadding / 2);
+        }
+
+        if (statsHeight > 0) {
+            drawStatCardsOnCanvas(ctx, statCards, topPadding, exportCanvas.width, ratio);
+        }
+
+        ctx.drawImage(canvas, 0, topPadding + statsHeight);
+
+        const footerY = topPadding + statsHeight + canvas.height;
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, footerY, exportCanvas.width, watermarkHeight);
+
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = Math.max(1, Math.round(1 * ratio));
+        ctx.beginPath();
+        ctx.moveTo(0, footerY);
+        ctx.lineTo(exportCanvas.width, footerY);
+        ctx.stroke();
+
+        ctx.fillStyle = '#04384c';
+        ctx.font = `bold ${Math.round(12 * ratio)}px "Segoe UI", "Microsoft JhengHei", sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('BM6 Battery Monitor', Math.round(16 * ratio), footerY + watermarkHeight / 2);
+
+        ctx.fillStyle = '#64748b';
+        ctx.font = `bold ${Math.round(13 * ratio)}px "Segoe UI", "Microsoft JhengHei", sans-serif`;
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('1stbenz.github.io', exportCanvas.width - Math.round(16 * ratio), footerY + watermarkHeight / 2);
+
+        try {
+            exportCanvas.toBlob(function(blob) {
+                if (!blob) {
+                    const dataUrl = exportCanvas.toDataURL('image/png');
+                    const a = document.createElement('a');
+                    a.href = dataUrl;
+                    a.download = defaultFileName || `bm6_chart_${Date.now()}.png`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    return;
+                }
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = defaultFileName || `bm6_chart_${Date.now()}.png`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }, 'image/png');
+        } catch (err) {
+            console.error("Save screenshot failed:", err);
+            alert(I18N.saveFailed + err.message);
+        }
+    }
+})();
+</script>
